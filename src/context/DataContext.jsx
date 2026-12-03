@@ -362,12 +362,35 @@ function parseWIPCompletionFile(workbook) {
 }
 
 // ── Detect file type and parse ────────────────────────────────────────────────
-export function parseExcelFile(file) {
+// Read the raw bytes of a picked/dropped file. FileReader can fail with
+// NotReadableError when the browser cannot access the file on disk (Outlook
+// drag-and-drop, file locked by Excel, OneDrive "online-only"), so retry
+// with Blob.arrayBuffer() and, if both fail, explain what to do.
+function readFileBytes(file) {
+  if (file.size === 0) {
+    return Promise.reject(new Error(
+      `"${file.name}" is empty (0 bytes). If you dragged it from Outlook or Teams, save the attachment to your computer first, then select the saved file.`));
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = (e) => resolve(e.target.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  }).catch(firstErr =>
+    file.arrayBuffer().catch(() => {
+      const why = firstErr?.name ? ` (${firstErr.name})` : '';
+      throw new Error(
+        `Failed to read file${why}: the browser could not open "${file.name}". ` +
+        'Save the attachment from Outlook to your computer (e.g. Downloads), close it in Excel, ' +
+        'and if it is on OneDrive choose "Always keep on this device". Then click the upload area and select the saved file.');
+    }));
+}
+
+export function parseExcelFile(file) {
+  return readFileBytes(file).then(bytes => new Promise((resolve, reject) => {
+    {
       try {
-        const wb = XLSX.read(e.target.result, { type: 'array', cellDates: false });
+        const wb = XLSX.read(bytes, { type: 'array', cellDates: false });
         const sheetNames = wb.SheetNames.join(' ').toLowerCase();
         const firstSheet = wb.Sheets[wb.SheetNames[0]];
         const firstCell  = String(XLSX.utils.sheet_to_json(firstSheet, { header: 1 })[0]?.[0] ?? '').toLowerCase();
@@ -431,10 +454,8 @@ export function parseExcelFile(file) {
       } catch (err) {
         reject(err);
       }
-    };
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsArrayBuffer(file);
-  });
+    }
+  }));
 }
 
 // ── Provider ──────────────────────────────────────────────────────────────────
