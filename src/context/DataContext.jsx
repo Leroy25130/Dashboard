@@ -315,12 +315,14 @@ function parsePSIFile(workbook) {
 
   if (weekCols.length === 0) throw new Error('No calendar weeks found in PSI high level sheet');
 
-  // Rows 2–20: item code in col B (index 1), quantities in week cols
-  for (let R = 2; R <= Math.min(range.e.r, 20); R++) {
+  // From row 2 down: item code in col B (index 1), quantities in week cols.
+  // No fixed row limit so new codes (e.g. the *_P3 finished goods) are kept;
+  // the first row for a code wins if it appears again further down.
+  for (let R = 2; R <= range.e.r; R++) {
     const itemCell = ws[XLSX.utils.encode_cell({ r: R, c: 1 })];
     if (!itemCell || !itemCell.v) continue;
     const item = String(itemCell.v).trim();
-    if (!item || item === 'code') continue;
+    if (!item || item === 'code' || result[item]) continue;
     result[item] = {};
     weekCols.forEach(({ col, dateStr }) => {
       const cell = ws[XLSX.utils.encode_cell({ r: R, c: col })];

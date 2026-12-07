@@ -8,11 +8,25 @@ import MultiSelect from './MultiSelect';
 import stdCost from '../data/std_cost_data.json';
 import { monthLabel, sortedMonths } from '../utils/dataHelpers';
 
-const FG_CODES = new Set([
+const FG_BASE_CODES = new Set([
   '810051','810061','810081','830041',
   '810041A','810041B','810041BL','810081L',
   '830041B','830041BL','TVTOML','TVTRL',
 ]);
+
+// New-generation finished goods use the base code + "_P3" (e.g. TVTRL → TVTRL_P3).
+const FG_SUFFIX = '_P3';
+function fgBase(item) {
+  const s = String(item ?? '');
+  return s.endsWith(FG_SUFFIX) ? s.slice(0, -FG_SUFFIX.length) : s;
+}
+function isFG(item) {
+  return item != null && FG_BASE_CODES.has(fgBase(item));
+}
+// Std cost lookup; a _P3 code without its own cost falls back to its base code's cost.
+function stdCostOf(item) {
+  return stdCost[item]?.cost ?? stdCost[fgBase(item)]?.cost ?? 0;
+}
 
 const TODAY = new Date();
 TODAY.setHours(0, 0, 0, 0);
@@ -459,10 +473,10 @@ function InventoryValue({ data }) {
   const values = useMemo(() => {
     let total = 0, fg = 0, subassy = 0, comp = 0;
     data.filter(r => r['Quantity'] > 0).forEach(r => {
-      const cost = stdCost[r['Item']]?.cost || 0;
+      const cost = stdCostOf(r['Item']);
       const val  = (r['Quantity'] || 0) * cost;
       total += val;
-      if (FG_CODES.has(r['Item']))      fg      += val;
+      if (isFG(r['Item']))      fg      += val;
       else if (SUBASSY_CODES.has(r['Item'])) subassy += val;
       else                              comp    += val;
     });
@@ -578,7 +592,7 @@ function ComponentsAtRisk({ data }) {
 
   // Aggregate risk per item
   const atRiskItems = useMemo(() => {
-    const compRows = data.filter(r => !FG_CODES.has(r['Item']) && !SUBASSY_CODES_SET.has(r['Item']));
+    const compRows = data.filter(r => !isFG(r['Item']) && !SUBASSY_CODES_SET.has(r['Item']));
     const map = {};
     compRows.forEach(r => {
       const k = r['Item'];
@@ -975,7 +989,7 @@ function InventoryFGSS({ data, salesData, psiData }) {
   // ── Lot-level FG inventory at selected locations (Active only) ────────────
   const fgLots = useMemo(() =>
     (data || []).filter(r =>
-      FG_CODES.has(r['Item']) &&
+      isFG(r['Item']) &&
       (r['Subinventory'] === 'DCNTL' || r['Subinventory'] === 'EQABE') &&
       r['Material Status'] === 'Active'
     ).map(r => ({
@@ -1005,7 +1019,7 @@ function InventoryFGSS({ data, salesData, psiData }) {
     const map = {};
     const monthSet = new Set(effectiveMonths);
     (salesData || []).forEach(r => {
-      if (!FG_CODES.has(r['Item'])) return;
+      if (!isFG(r['Item'])) return;
       if (!r['Shipped Date'] || r['Shipped Quantity'] == null) return;
       const m = monthLabel(toISOInv(r['Shipped Date']));
       if (!monthSet.has(m)) return;
@@ -1021,15 +1035,13 @@ function InventoryFGSS({ data, salesData, psiData }) {
   const FG_ORDER = ['TVTRL','TVTOML','810081','810081L','810041A','810041B','810041BL','830041BL','830041','810051','810061'];
   const allFGItems = useMemo(() => {
     const s = new Set([...Object.keys(currentStock), ...Object.keys(fgShipments)]);
-    const items = [...s].filter(i => FG_CODES.has(i));
-    return items.sort((a, b) => {
-      const ia = FG_ORDER.indexOf(a);
-      const ib = FG_ORDER.indexOf(b);
-      if (ia === -1 && ib === -1) return a.localeCompare(b);
-      if (ia === -1) return 1;
-      if (ib === -1) return -1;
-      return ia - ib;
-    });
+    const items = [...s].filter(i => isFG(i));
+    // Each _P3 code is listed right after its base code (TVTRL, TVTRL_P3, TVTOML, …)
+    const rank = i => {
+      const idx = FG_ORDER.indexOf(fgBase(i));
+      return (idx === -1 ? FG_ORDER.length : idx) * 2 + (i.endsWith(FG_SUFFIX) ? 1 : 0);
+    };
+    return items.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [currentStock, fgShipments]);
 
   // ── Current-state KPI rows ────────────────────────────────────────────────
@@ -1695,8 +1707,8 @@ export default function Inventory({ data, salesData, psiData }) {
     return <div style={{ padding: 40, color: '#64748b', fontSize: 15 }}>No inventory data available. Upload an Inventory Management Report via "Update Data".</div>;
   }
 
-  const compRows = data.filter(r => !FG_CODES.has(r['Item']));
-  const fgRows   = data.filter(r =>  FG_CODES.has(r['Item']));
+  const compRows = data.filter(r => !isFG(r['Item']));
+  const fgRows   = data.filter(r =>  isFG(r['Item']));
 
   return (
     <div>
