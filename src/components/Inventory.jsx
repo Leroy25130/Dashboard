@@ -1011,8 +1011,12 @@ function InventoryFGSS({ data, salesData, psiData }) {
     const map = {};
     (data || []).forEach(r => { if (r['Item'] && r['Item Description'] && !map[r['Item']]) map[r['Item']] = r['Item Description']; });
     (salesData || []).forEach(r => { if (r['Item'] && r['Description'] && !map[r['Item']]) map[r['Item']] = r['Description']; });
+    // A _P3 code with no description yet borrows its base code's, e.g. "GYNECARE TVT EXACT (P3)"
+    Object.keys(WIP || {}).forEach(item => {
+      if (!map[item] && item.endsWith(FG_SUFFIX) && map[fgBase(item)]) map[item] = `${map[fgBase(item)]} (P3)`;
+    });
     return map;
-  }, [data, salesData]);
+  }, [data, salesData, WIP]);
 
   // ── Monthly shipments per FG item (within effective demand months) ─────────
   const fgShipments = useMemo(() => {
@@ -1034,7 +1038,9 @@ function InventoryFGSS({ data, salesData, psiData }) {
   // ── All FG items ──────────────────────────────────────────────────────────
   const FG_ORDER = ['TVTRL','TVTOML','810081','810081L','810041A','810041B','810041BL','830041BL','830041','810051','810061'];
   const allFGItems = useMemo(() => {
-    const s = new Set([...Object.keys(currentStock), ...Object.keys(fgShipments)]);
+    // Codes with stock, shipments, or a row in the PSI plan (new _P3 codes may
+    // only have planned WIP at first)
+    const s = new Set([...Object.keys(currentStock), ...Object.keys(fgShipments), ...Object.keys(WIP || {})]);
     const items = [...s].filter(i => isFG(i));
     // Each _P3 code is listed right after its base code (TVTRL, TVTRL_P3, TVTOML, …)
     const rank = i => {
@@ -1042,7 +1048,7 @@ function InventoryFGSS({ data, salesData, psiData }) {
       return (idx === -1 ? FG_ORDER.length : idx) * 2 + (i.endsWith(FG_SUFFIX) ? 1 : 0);
     };
     return items.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  }, [currentStock, fgShipments]);
+  }, [currentStock, fgShipments, WIP]);
 
   // ── Current-state KPI rows ────────────────────────────────────────────────
   const kpiRows = useMemo(() => allFGItems.map(item => {

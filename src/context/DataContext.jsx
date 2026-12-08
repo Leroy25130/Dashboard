@@ -301,17 +301,29 @@ function parsePSIFile(workbook) {
   const result = {};
 
   // Build week map: col index → ISO date string (cols with numeric CW value in row 1)
-  const weekCols = [];
+  // A week column whose date cell is not a real Excel date (e.g. the current
+  // week's header is text such as "12/7/2026") gets its date from the nearest
+  // dated week column (± 7 days per column), so its quantities are not lost.
+  const cols = [];
   for (let C = 2; C <= range.e.c; C++) {
     const cwCell   = ws[XLSX.utils.encode_cell({ r: 1, c: C })];
     const dateCell = ws[XLSX.utils.encode_cell({ r: 0, c: C })];
     if (!cwCell || typeof cwCell.v !== 'number') continue;
-    if (!dateCell || typeof dateCell.v !== 'number') continue;
-    const d = XLSX.SSF.parse_date_code(dateCell.v);
-    if (!d) continue;
-    const dateStr = d.y + '-' + String(d.m).padStart(2, '0') + '-' + String(d.d).padStart(2, '0');
-    weekCols.push({ col: C, dateStr });
+    const serial = dateCell && typeof dateCell.v === 'number' && XLSX.SSF.parse_date_code(dateCell.v) ? Math.floor(dateCell.v) : null;
+    cols.push({ col: C, serial });
   }
+  cols.forEach((c, i) => {
+    if (c.serial !== null) return;
+    for (let k = 1; k < cols.length; k++) {
+      const prev = cols[i - k], next = cols[i + k];
+      if (prev && prev.serial !== null && prev.col === c.col - k) { c.serial = prev.serial + 7 * k; return; }
+      if (next && next.serial !== null && next.col === c.col + k) { c.serial = next.serial - 7 * k; return; }
+    }
+  });
+  const weekCols = cols.filter(c => c.serial !== null).map(({ col, serial }) => {
+    const d = XLSX.SSF.parse_date_code(serial);
+    return { col, dateStr: d.y + '-' + String(d.m).padStart(2, '0') + '-' + String(d.d).padStart(2, '0') };
+  });
 
   if (weekCols.length === 0) throw new Error('No calendar weeks found in PSI high level sheet');
 
